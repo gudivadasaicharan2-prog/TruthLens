@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+﻿import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -9,11 +9,99 @@ import {
 } from 'lucide-react';
 import { analyzeImage, analyzeVideo, getErrorMessage } from '../services/api';
 
-/* ── Helpers ── */
+/* â”€â”€ Helpers â”€â”€ */
 const fmt = (val) => {
   const n = parseFloat(val);
   if (isNaN(n) || !isFinite(n)) return '0';
   return n <= 1.0 ? Math.round(n * 100).toString() : Math.round(n).toString();
+};
+
+/* â”€â”€ Plain Language Translation â”€â”€ */
+const translateToPlainLanguage = (evidence, isForAi = true) => {
+  // Check for forensic messages with multiple sub-modules (use general message)
+  if (evidence.includes('Forensic analysis detected') && evidence.includes(',')) {
+    if (evidence.includes('AI indicators')) {
+      return 'The image contains unusual patterns that may warrant further review.';
+    }
+    if (evidence.includes('authentic patterns')) {
+      return 'Image characteristics appear natural across multiple analysis dimensions.';
+    }
+  }
+
+  // Handle forensic sub-modules with specific names (single sub-module only)
+  // Translation depends on polarity (for_ai vs against_ai)
+  if ((evidence.includes('noise') || evidence.includes('Noise')) && !evidence.includes(',')) {
+    if (isForAi) {
+      return 'Noise patterns vary across image regions, which may indicate editing.';
+    } else {
+      return 'Noise patterns appear consistent across the image.';
+    }
+  }
+  if ((evidence.includes('ela') || evidence.includes('ELA')) && !evidence.includes(',')) {
+    if (isForAi) {
+      return 'Compression patterns show inconsistencies that may indicate manipulation.';
+    } else {
+      return 'Compression patterns appear consistent across the image.';
+    }
+  }
+  if ((evidence.includes('texture') || evidence.includes('Texture')) && !evidence.includes(',')) {
+    if (isForAi) {
+      return 'Image texture patterns appear unusual or artificial.';
+    } else {
+      return 'Image texture patterns appear natural.';
+    }
+  }
+  if ((evidence.includes('exif') || evidence.includes('EXIF')) && !evidence.includes(',')) {
+    // EXIF presence is generally neutral/authentic indicator
+    return 'Camera metadata is present.';
+  }
+  if ((evidence.includes('metadata') || evidence.includes('Metadata')) && !evidence.includes(',')) {
+    // Metadata presence is generally neutral/authentic indicator
+    return 'Image metadata is available.';
+  }
+
+  // Map technical terms to plain language
+  const translations = {
+    // Classifier messages
+    'EfficientNet-B2 classifier detected strong AI patterns': 'Some image patterns appear inconsistent with natural photographs.',
+    'EfficientNet-B2 classifier detected authentic characteristics': 'Some image patterns appear consistent with a natural photograph.',
+    'EfficientNet-B4 classifier detected strong AI patterns': 'Some image patterns appear inconsistent with natural photographs.',
+    'EfficientNet-B4 classifier detected authentic characteristics': 'Some image patterns appear consistent with a natural photograph.',
+
+    // Face analysis messages
+    'Face deepfake analysis detected anomalies': 'Facial features show unusual patterns that may indicate manipulation.',
+    'Face analysis detected no deepfake indicators': 'No clear signs of facial manipulation were detected.',
+
+    // CLIP analysis messages
+    'CLIP semantic analysis indicates AI-generated content': 'Image content shows patterns commonly associated with AI-generated images.',
+    'CLIP semantic analysis indicates authentic content': 'Image content shows patterns consistent with authentic photographs.',
+
+    // Forensic analysis messages (general)
+    'Forensic analysis detected AI indicators in': 'The image contains unusual patterns that may warrant further review.',
+    'Forensic analysis detected authentic patterns in': 'Image characteristics appear natural across multiple analysis dimensions.',
+
+    // Overall probability messages
+    'Overall AI probability is high': 'Multiple analysis signals suggest this may not be a natural photograph.',
+    'Overall AI probability is low': 'Multiple analysis signals suggest this is likely a natural photograph.',
+  };
+
+  // Check for exact matches
+  for (const [technical, plain] of Object.entries(translations)) {
+    if (evidence.includes(technical)) {
+      // Remove contribution values from the plain language
+      return plain;
+    }
+  }
+
+  // If no translation found, return original but strip technical details
+  return evidence.replace(/\(contribution: [\d.]+\)/g, '').replace(/\(contribution: [\d.]+%\)/g, '').trim();
+};
+
+const hasMeaningfulFindings = (explanation) => {
+  if (!explanation) return false;
+  const forAi = explanation.for_ai || [];
+  const againstAi = explanation.against_ai || [];
+  return forAi.length > 0 || againstAi.length > 0;
 };
 
 const TABS = [
@@ -32,16 +120,16 @@ const STEPS = [
 ];
 
 const VERDICT_CONFIG = {
-  'Authentic': { color: 'text-green-400', border: 'border-green-500/40', bg: 'bg-green-500/8', icon: '✅', ring: 'ring-green-500/20' },
-  'Likely Authentic': { color: 'text-emerald-400', border: 'border-emerald-500/40', bg: 'bg-emerald-500/8', icon: '✅', ring: 'ring-emerald-500/20' },
-  'Suspicious': { color: 'text-amber-400', border: 'border-amber-500/40', bg: 'bg-amber-500/8', icon: '⚠️', ring: 'ring-amber-500/20' },
-  'Likely AI Generated': { color: 'text-orange-400', border: 'border-orange-500/40', bg: 'bg-orange-500/8', icon: '🤖', ring: 'ring-orange-500/20' },
-  'AI Generated': { color: 'text-red-400', border: 'border-red-500/40', bg: 'bg-red-500/8', icon: '❌', ring: 'ring-red-500/20' },
-  'Deepfake': { color: 'text-red-400', border: 'border-red-500/40', bg: 'bg-red-500/8', icon: '🎭', ring: 'ring-red-500/20' },
-  'Manipulated': { color: 'text-rose-400', border: 'border-rose-500/40', bg: 'bg-rose-500/8', icon: '✂️', ring: 'ring-rose-500/20' },
+  'Authentic': { color: 'text-green-400', border: 'border-green-500/40', bg: 'bg-green-500/8', icon: 'âœ…', ring: 'ring-green-500/20' },
+  'Likely Authentic': { color: 'text-emerald-400', border: 'border-emerald-500/40', bg: 'bg-emerald-500/8', icon: 'âœ…', ring: 'ring-emerald-500/20' },
+  'Suspicious': { color: 'text-amber-400', border: 'border-amber-500/40', bg: 'bg-amber-500/8', icon: 'âš ï¸', ring: 'ring-amber-500/20' },
+  'Likely AI Generated': { color: 'text-orange-400', border: 'border-orange-500/40', bg: 'bg-orange-500/8', icon: 'ðŸ¤–', ring: 'ring-orange-500/20' },
+  'AI Generated': { color: 'text-red-400', border: 'border-red-500/40', bg: 'bg-red-500/8', icon: 'âŒ', ring: 'ring-red-500/20' },
+  'Deepfake': { color: 'text-red-400', border: 'border-red-500/40', bg: 'bg-red-500/8', icon: 'ðŸŽ­', ring: 'ring-red-500/20' },
+  'Manipulated': { color: 'text-rose-400', border: 'border-rose-500/40', bg: 'bg-rose-500/8', icon: 'âœ‚ï¸', ring: 'ring-rose-500/20' },
 };
 
-/* ── Progress Stepper ── */
+/* â”€â”€ Progress Stepper â”€â”€ */
 const Stepper = ({ step }) => (
   <div className="flex items-center justify-center gap-2 mb-12">
     {STEPS.map((s, i) => (
@@ -54,7 +142,7 @@ const Stepper = ({ step }) => (
             className={`w-12 h-12 rounded-full flex items-center justify-center text-sm font-bold transition-all ${i < step ? 'bg-brand text-white ring-glow' : i === step ? 'bg-brand/20 border-2 border-brand text-brand animate-pulse-slow' : 'glass text-muted-foreground'
               }`}
           >
-            {i < step ? '✓' : <s.icon className="w-5 h-5" />}
+            {i < step ? 'âœ“' : <s.icon className="w-5 h-5" />}
           </motion.div>
           <span className="text-[10px] uppercase tracking-wider text-muted-foreground hidden md:block">{s.label}</span>
         </div>
@@ -62,7 +150,7 @@ const Stepper = ({ step }) => (
           <motion.div
             initial={{ width: 0 }}
             animate={{ width: i < step ? '40px' : '40px' }}
-            className={`w-8 md:w-12 h-0.5 mx-1 transition-all ${i < step ? 'bg-brand' : 'bg-white/10'}`} 
+            className={`w-8 md:w-12 h-0.5 mx-1 transition-all ${i < step ? 'bg-brand' : 'bg-white/10'}`}
           />
         )}
       </div>
@@ -72,7 +160,7 @@ const Stepper = ({ step }) => (
 
 
 
-/* ── Result Card ── */
+/* â”€â”€ Result Card â”€â”€ */
 const ResultCard = ({ result, onReset, imagePreview }) => {
   if (!result) return null;
 
@@ -87,7 +175,7 @@ const ResultCard = ({ result, onReset, imagePreview }) => {
   const metaSummary = result.metadata_summary || null;
   const cfg = VERDICT_CONFIG[verdict] || {
     color: 'text-cyan-400', border: 'border-cyan-500/40',
-    bg: 'bg-cyan-500/8', icon: '🔍', ring: 'ring-cyan-500/20'
+    bg: 'bg-cyan-500/8', icon: 'ðŸ”', ring: 'ring-cyan-500/20'
   };
 
   const aiProb = Math.round(parseFloat(result.ai_probability ?? result.ai_detection_score ?? 0));
@@ -107,7 +195,7 @@ const ResultCard = ({ result, onReset, imagePreview }) => {
       transition={{ duration: 0.4 }}
       className="w-full max-w-3xl mx-auto space-y-6"
     >
-      {/* ── Main Verdict Card ── */}
+      {/* â”€â”€ Main Verdict Card â”€â”€ */}
       <div className={`${cfg.bg} ${cfg.border} border rounded-3xl p-8 ring-1 ${cfg.ring} glass-card-xl`}>
         <div className="flex flex-col md:flex-row items-center justify-between gap-6 mb-6">
           <div className="flex items-center gap-4">
@@ -166,7 +254,7 @@ const ResultCard = ({ result, onReset, imagePreview }) => {
         </div>
       </div>
 
-      {/* ── Module Contributions ── */}
+      {/* â”€â”€ Module Contributions â”€â”€ */}
       {moduleContributions && Object.keys(moduleContributions).length > 0 && (
         <div className="glass-card p-6 rounded-3xl">
           <h3 className="text-white text-sm font-semibold uppercase tracking-wider mb-4 flex items-center gap-2">
@@ -203,16 +291,16 @@ const ResultCard = ({ result, onReset, imagePreview }) => {
         </div>
       )}
 
-      {/* ── Explanation (Evidence) ── */}
-      {(explanation.for_ai || explanation.against_ai) && (
+      {/* â”€â”€ Explanation (Evidence) â”€â”€ */}
+      {hasMeaningfulFindings(explanation) ? (
         <div className="glass-card p-6 rounded-3xl">
           <h3 className="text-white text-sm font-semibold uppercase tracking-wider mb-4 flex items-center gap-2">
             <Zap className="w-4 h-4 text-cyan-400" /> Analysis Explanation
           </h3>
-          
+
           {explanation.for_ai && explanation.for_ai.length > 0 && (
             <div className="mb-4">
-              <p className="text-orange-400 text-xs font-semibold uppercase tracking-wider mb-2">Evidence For AI</p>
+              <p className="text-orange-400 text-xs font-semibold uppercase tracking-wider mb-2">Evidence Suggesting AI Generation</p>
               <div className="space-y-2">
                 {explanation.for_ai.map((evidence, i) => (
                   <motion.div
@@ -222,17 +310,17 @@ const ResultCard = ({ result, onReset, imagePreview }) => {
                     transition={{ delay: i * 0.05 }}
                     className="flex items-start gap-2 text-sm text-muted-foreground"
                   >
-                    <span className="text-orange-400 mt-0.5">•</span>
-                    <span>{evidence}</span>
+                    <span className="text-orange-400 mt-0.5">â€¢</span>
+                    <span>{translateToPlainLanguage(evidence, true)}</span>
                   </motion.div>
                 ))}
               </div>
             </div>
           )}
-          
+
           {explanation.against_ai && explanation.against_ai.length > 0 && (
             <div>
-              <p className="text-green-400 text-xs font-semibold uppercase tracking-wider mb-2">Evidence Against AI</p>
+              <p className="text-green-400 text-xs font-semibold uppercase tracking-wider mb-2">Evidence Suggesting Authenticity</p>
               <div className="space-y-2">
                 {explanation.against_ai.map((evidence, i) => (
                   <motion.div
@@ -242,17 +330,24 @@ const ResultCard = ({ result, onReset, imagePreview }) => {
                     transition={{ delay: i * 0.05 }}
                     className="flex items-start gap-2 text-sm text-muted-foreground"
                   >
-                    <span className="text-green-400 mt-0.5">•</span>
-                    <span>{evidence}</span>
+                    <span className="text-green-400 mt-0.5">â€¢</span>
+                    <span>{translateToPlainLanguage(evidence, false)}</span>
                   </motion.div>
                 ))}
               </div>
             </div>
           )}
         </div>
+      ) : (
+        <div className="glass-card p-6 rounded-3xl">
+          <h3 className="text-white text-sm font-semibold uppercase tracking-wider mb-4 flex items-center gap-2">
+            <Zap className="w-4 h-4 text-cyan-400" /> Analysis Explanation
+          </h3>
+          <p className="text-sm text-muted-foreground">There is not enough evidence to provide a clear explanation.</p>
+        </div>
       )}
 
-      {/* ── GradCAM Visualizations ── */}
+      {/* â”€â”€ GradCAM Visualizations â”€â”€ */}
       {(heatmapPath || overlayPath) && (
         <div className="glass-card p-6 rounded-3xl">
           <h3 className="text-white text-sm font-semibold uppercase tracking-wider mb-4 flex items-center gap-2">
@@ -295,7 +390,7 @@ const ResultCard = ({ result, onReset, imagePreview }) => {
         </div>
       )}
 
-      {/* ── Key Findings ── */}
+      {/* â”€â”€ Key Findings â”€â”€ */}
       {keyFindings.length > 0 && (
         <div className="glass-card p-6 rounded-3xl">
           <h3 className="text-white text-sm font-semibold uppercase tracking-wider mb-4 flex items-center gap-2">
@@ -303,9 +398,9 @@ const ResultCard = ({ result, onReset, imagePreview }) => {
           </h3>
           <div className="space-y-3">
             {keyFindings.map((f, i) => {
-              const isCheck = f.trim().startsWith('✓');
-              const isCross = f.trim().startsWith('✗');
-              const text = f.replace(/^[✓✗]\s*/, '');
+              const isCheck = f.trim().startsWith('âœ“');
+              const isCross = f.trim().startsWith('âœ—');
+              const text = f.replace(/^[âœ“âœ—]\s*/, '');
               return (
                 <motion.div
                   key={i}
@@ -315,7 +410,7 @@ const ResultCard = ({ result, onReset, imagePreview }) => {
                   className="flex items-start gap-3 text-sm glass rounded-2xl p-4"
                 >
                   <span className={`font-bold shrink-0 mt-0.5 ${isCheck ? 'text-green-400' : isCross ? 'text-red-400' : 'text-cyan-400'}`}>
-                    {isCheck ? '✓' : isCross ? '✗' : '•'}
+                    {isCheck ? 'âœ“' : isCross ? 'âœ—' : 'â€¢'}
                   </span>
                   <span className="text-muted-foreground leading-relaxed">{text}</span>
                 </motion.div>
@@ -325,7 +420,7 @@ const ResultCard = ({ result, onReset, imagePreview }) => {
         </div>
       )}
 
-      {/* ── Metadata Summary ── */}
+      {/* â”€â”€ Metadata Summary â”€â”€ */}
       {metaSummary && Object.keys(metaSummary).filter(k => metaSummary[k] && metaSummary[k] !== 'Unknown' && k !== 'error').length > 0 && (
         <div className="glass-card p-6 rounded-3xl">
           <h3 className="text-white text-sm font-semibold uppercase tracking-wider mb-4 flex items-center gap-2">
@@ -339,7 +434,7 @@ const ResultCard = ({ result, onReset, imagePreview }) => {
                 <div key={key} className="glass rounded-2xl px-4 py-3">
                   <p className="text-muted-foreground text-xs uppercase tracking-wider mb-1">{label}</p>
                   <p className="text-white text-sm font-medium truncate">
-                    {typeof val === 'boolean' ? (val ? 'Yes ✓' : 'No ✗') : String(val)}
+                    {typeof val === 'boolean' ? (val ? 'Yes âœ“' : 'No âœ—') : String(val)}
                   </p>
                 </div>
               );
@@ -361,7 +456,7 @@ const ResultCard = ({ result, onReset, imagePreview }) => {
   );
 };
 
-/* ── Drop Zone ── */
+/* â”€â”€ Drop Zone â”€â”€ */
 const DropZone = ({ id, accept, icon: Icon, gradient, title, hint, onUpload }) => {
   const [drag, setDrag] = useState(false);
   const handleDrag = (e) => { e.preventDefault(); e.stopPropagation(); setDrag(e.type !== 'dragleave' && e.type !== 'drop'); };
@@ -389,7 +484,7 @@ const DropZone = ({ id, accept, icon: Icon, gradient, title, hint, onUpload }) =
   );
 };
 
-/* ── File Card (after upload) ── */
+/* â”€â”€ File Card (after upload) â”€â”€ */
 const FileCard = ({ file, icon: Icon, gradient, btnLabel, onRemove, onAnalyze, loading }) => (
   <motion.div
     initial={{ opacity: 0, y: 10 }}
@@ -426,7 +521,7 @@ const FileCard = ({ file, icon: Icon, gradient, btnLabel, onRemove, onAnalyze, l
       className={`w-full py-4 bg-brand text-white rounded-2xl font-semibold ring-glow transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed text-lg`}
     >
       {loading ? (
-        <><Loader2 className="w-5 h-5 animate-spin" /> Analyzing…</>
+        <><Loader2 className="w-5 h-5 animate-spin" /> Analyzingâ€¦</>
       ) : (
         <>{btnLabel} <ArrowRight className="w-5 h-5" /></>
       )}
@@ -434,9 +529,9 @@ const FileCard = ({ file, icon: Icon, gradient, btnLabel, onRemove, onAnalyze, l
   </motion.div>
 );
 
-/* ═══════════════════════════════════════════
+/* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
    Main Detect Page
-═══════════════════════════════════════════ */
+â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 const Detect = () => {
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get('tab') || 'image';
@@ -482,7 +577,7 @@ const Detect = () => {
     }
   };
 
-  /* ── Handlers ── */
+  /* â”€â”€ Handlers â”€â”€ */
   const handleImage = async (e) => {
     const file = e.target?.files?.[0] || e.dataTransfer?.files?.[0];
     if (!file) return;
@@ -580,9 +675,9 @@ const Detect = () => {
       <div className="max-w-4xl mx-auto px-4 py-16 md:py-24">
 
         {/* Header */}
-        <motion.div 
-          initial={{ opacity: 0, y: 20 }} 
-          animate={{ opacity: 1, y: 0 }} 
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
           className="text-center mb-12"
         >
           <h1 className="text-4xl md:text-6xl font-bold font-display text-white mb-4">
@@ -633,7 +728,7 @@ const Detect = () => {
         {/* Main panel */}
         <div className="w-full">
 
-          {/* ═══ IMAGE TAB ═══ */}
+          {/* â•â•â• IMAGE TAB â•â•â• */}
           <div className={activeTab === 'image' ? 'block' : 'hidden'}>
             <div className="space-y-6">
               {!imageFile ? (
@@ -675,7 +770,7 @@ const Detect = () => {
                   className="p-4 glass border-blue-500/20 rounded-2xl text-blue-300 text-sm flex gap-2"
                 >
                   <Info className="w-4 h-4 shrink-0 mt-0.5" />
-                  Screenshot detected — deepfake analysis is optimized for photos with human faces.
+                  Screenshot detected â€” deepfake analysis is optimized for photos with human faces.
                 </motion.div>
               )}
 
@@ -683,7 +778,7 @@ const Detect = () => {
             </div>
           </div>
 
-          {/* ═══ VIDEO TAB ═══ */}
+          {/* â•â•â• VIDEO TAB â•â•â• */}
           <div className={activeTab === 'video' ? 'block' : 'hidden'}>
             <div className="space-y-6">
               {!videoFile ? (
