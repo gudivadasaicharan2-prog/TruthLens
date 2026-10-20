@@ -166,7 +166,7 @@ export const validateFileType = (file, allowedTypes = ['image/jpeg', 'image/png'
 /**
  * Validate file size
  */
-export const validateFileSize = (file, maxSizeMB = 10) => {
+export const validateFileSize = (file, maxSizeMB = 20) => {
   if (!file) return false;
   const maxSizeBytes = maxSizeMB * 1024 * 1024;
   return file.size <= maxSizeBytes;

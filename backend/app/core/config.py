@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     
     # File Upload Configuration
     UPLOAD_DIR: str = "./uploads"
-    MAX_FILE_SIZE: int = 10485760  # 10MB in bytes
+    MAX_FILE_SIZE: int = 20971520  # 20MiB in bytes (20 * 1024 * 1024)
     ALLOWED_MIME_TYPES: str = "image/jpeg,image/jpg,image/png,image/webp,image/gif,image/bmp"
     
     # CORS Configuration

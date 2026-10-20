@@ -639,7 +639,7 @@ const Detect = () => {
               {!imageFile ? (
                 <DropZone id="img-upload" accept="image/*" icon={ImageIcon}
                   gradient="from-cyan-500 to-blue-600"
-                  title="Upload an Image" hint="Supports: JPG, PNG, WEBP, GIF (Max 10 MB)"
+                  title="Upload an Image" hint="Supports: JPG, PNG, WEBP, GIF (Max 20 MB)"
                   onUpload={handleImage}
                 />
               ) : (
