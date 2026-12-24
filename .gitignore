@@ -6,7 +6,10 @@ frontend/dist/
 frontend/build/
 frontend/.npm/
 frontend/.env
-frontend/.env.*
+frontend/.env.local
+frontend/.env.development.local
+frontend/.env.test.local
+frontend/.env.production.local
 frontend/.eslintcache
 frontend/coverage/
 
@@ -24,6 +27,7 @@ backend/uploads/
 backend/truthlens.db
 backend/alembic/versions/*
 !backend/alembic/versions/.gitkeep
+backend/models/best_model.pth
 
 # ----------------------------------------------------------------------
 # General / OS

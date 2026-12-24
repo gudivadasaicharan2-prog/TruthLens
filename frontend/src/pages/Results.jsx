@@ -25,13 +25,19 @@ const Results = () => {
   const deepfakeProb = result.deepfake_probability || 0;
   const findings = result.key_findings || result.reasons || result.issues || [];
   const metadata = result.metadata_summary || {};
+  const analysisType = result.analysis_type || 'unknown';
+  const isPredictionsUnavailable = analysisType === 'heuristic' && verdict.includes('Inconclusive');
   
   // Determine risk level based on verdict
   let riskLevel = 'Unknown Risk';
   let RiskIcon = ShieldAlert;
   let riskColor = 'text-gray-400';
-  
-  if (verdict.includes('Authentic')) {
+
+  if (verdict.includes('Inconclusive')) {
+    riskLevel = 'Analysis Limited';
+    RiskIcon = AlertTriangle;
+    riskColor = 'text-amber-400';
+  } else if (verdict.includes('Authentic')) {
     riskLevel = 'Low Risk';
     RiskIcon = ShieldCheck;
     riskColor = 'text-emerald-400';
@@ -64,8 +70,17 @@ const Results = () => {
                 <span className="text-sm font-medium">{riskLevel}</span>
               </div>
             </div>
-            
-            <ConfidenceGauge value={confidence} />
+
+            {analysisType === 'heuristic' && verdict.includes('Inconclusive') ? (
+              <div className="flex flex-col items-center">
+                <div className="w-24 h-24 rounded-full border-4 border-amber-500/30 flex items-center justify-center">
+                  <span className="text-amber-400 text-xl font-bold">N/A</span>
+                </div>
+                <p className="text-gray-400 text-sm mt-1">Confidence</p>
+              </div>
+            ) : (
+              <ConfidenceGauge value={confidence} />
+            )}
           </div>
 
           {/* Key Findings (User Friendly) */}
@@ -73,14 +88,21 @@ const Results = () => {
             <div className="mb-8">
               <h3 className="text-lg font-bold text-white mb-4">Key Findings</h3>
               <div className="space-y-3">
-                {findings.map((finding, idx) => (
-                  <div key={idx} className="flex items-start gap-3 p-4 bg-white/3 border border-white/5 rounded-xl">
-                    <span className={`text-lg leading-none ${finding.startsWith('✓') ? 'text-emerald-400' : finding.startsWith('✗') ? 'text-red-400' : 'text-cyan-400'}`}>
-                      {finding.charAt(0)}
-                    </span>
-                    <span className="text-gray-300 text-sm leading-relaxed">{finding.substring(1).trim()}</span>
-                  </div>
-                ))}
+                {findings.map((finding, idx) => {
+                  const iconChar = finding.charAt(0);
+                  const iconColor = iconChar === '✓' ? 'text-emerald-400'
+                                  : iconChar === '✗' ? 'text-red-400'
+                                  : iconChar === '⚠' ? 'text-amber-400'
+                                  : 'text-cyan-400';
+                  return (
+                    <div key={idx} className={`flex items-start gap-3 p-4 bg-white/3 border border-white/5 rounded-xl ${iconChar === '⚠' ? 'border-amber-500/30 bg-amber-500/5' : ''}`}>
+                      <span className={`text-lg leading-none ${iconColor}`}>
+                        {iconChar}
+                      </span>
+                      <span className="text-gray-300 text-sm leading-relaxed">{finding.substring(1).trim()}</span>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}
@@ -110,21 +132,49 @@ const Results = () => {
                     <div className="space-y-4">
                       <h4 className="text-sm font-bold text-gray-400 uppercase tracking-wider">Detection Scores</h4>
                       <div className="p-4 bg-black/20 rounded-xl space-y-3">
-                        <div className="flex justify-between items-center">
-                          <span className="text-gray-400 text-sm">AI Probability</span>
-                          <span className="text-white font-mono">{aiProb.toFixed(1)}%</span>
-                        </div>
-                        <div className="w-full bg-white/10 rounded-full h-1.5">
-                          <div className="bg-orange-500 h-1.5 rounded-full" style={{ width: `${aiProb}%` }}></div>
-                        </div>
-                        
-                        <div className="flex justify-between items-center pt-2">
-                          <span className="text-gray-400 text-sm">Deepfake Probability</span>
-                          <span className="text-white font-mono">{deepfakeProb.toFixed(1)}%</span>
-                        </div>
-                        <div className="w-full bg-white/10 rounded-full h-1.5">
-                          <div className="bg-red-500 h-1.5 rounded-full" style={{ width: `${deepfakeProb}%` }}></div>
-                        </div>
+                        {isPredictionsUnavailable ? (
+                          <>
+                            <div className="flex justify-between items-center">
+                              <span className="text-gray-400 text-sm">AI Probability</span>
+                              <span className="text-gray-500 font-mono">N/A</span>
+                            </div>
+                            <div className="w-full bg-white/10 rounded-full h-1.5">
+                              <div className="bg-gray-600 h-1.5 rounded-full" style={{ width: '0%' }}></div>
+                            </div>
+
+                            <div className="flex justify-between items-center pt-2">
+                              <span className="text-gray-400 text-sm">Deepfake Probability</span>
+                              <span className="text-gray-500 font-mono">N/A</span>
+                            </div>
+                            <div className="w-full bg-white/10 rounded-full h-1.5">
+                              <div className="bg-gray-600 h-1.5 rounded-full" style={{ width: '0%' }}></div>
+                            </div>
+
+                            <div className="pt-3 mt-2 border-t border-white/10">
+                              <p className="text-amber-400 text-xs leading-relaxed">
+                                Predictions unavailable — no pretrained detection model is currently active.
+                              </p>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="flex justify-between items-center">
+                              <span className="text-gray-400 text-sm">AI Probability</span>
+                              <span className="text-white font-mono">{aiProb.toFixed(1)}%</span>
+                            </div>
+                            <div className="w-full bg-white/10 rounded-full h-1.5">
+                              <div className="bg-orange-500 h-1.5 rounded-full" style={{ width: `${aiProb}%` }}></div>
+                            </div>
+
+                            <div className="flex justify-between items-center pt-2">
+                              <span className="text-gray-400 text-sm">Deepfake Probability</span>
+                              <span className="text-white font-mono">{deepfakeProb.toFixed(1)}%</span>
+                            </div>
+                            <div className="w-full bg-white/10 rounded-full h-1.5">
+                              <div className="bg-red-500 h-1.5 rounded-full" style={{ width: `${deepfakeProb}%` }}></div>
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                     

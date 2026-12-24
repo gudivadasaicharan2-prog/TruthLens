@@ -1,12 +1,18 @@
 """
-TruthLens — Video Deepfake Analyzer (v2)
+TruthLens — Video Deepfake Analyzer (v3)
 =========================================
-Fixes:
-  - Removed broken ReverseImageSearch import (class deleted in image rebuild)
-  - Fixed "no faces" fallback to return proper verdict fields
-  - Fixed exception fallback to return proper verdict fields
-  - Updated response schema: ai_probability, deepfake_probability, metadata_summary
-  - Self-contained reverse search (no external class dependency)
+Heuristic forensic analysis only (no pretrained AI model).
+
+This analyzer performs basic forensic checks:
+  - Frame extraction and sampling
+  - Face detection and consistency analysis
+  - Lip-sync movement detection
+  - Frame duplication detection
+  - Frame forensic scoring (sharpness, noise, edges)
+
+LIMITATION: This is NOT a trained AI model for detecting deepfakes.
+Heuristic analysis cannot reliably verify whether a video is genuine or AI-generated.
+Results are forensic indicators only, not calibrated probabilities.
 """
 
 import os
@@ -212,8 +218,8 @@ def _detect_frame_duplication(frames_all: list[tuple[str, float]]) -> float:
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
-def _safe_result(verdict: str, confidence: float, ai_prob: float, deepfake_prob: float,
-                 findings: list[str], metadata: dict) -> dict:
+def _safe_result(verdict: str, confidence: float | None, ai_prob: float | None, deepfake_prob: float | None,
+                 findings: list[str], metadata: dict, analysis_type: str = "heuristic") -> dict:
     """Construct a guaranteed-complete response dict for the frontend ResultCard."""
     from app.core.serializer import to_python
     return to_python({
@@ -223,9 +229,10 @@ def _safe_result(verdict: str, confidence: float, ai_prob: float, deepfake_prob:
         "deepfake_probability": deepfake_prob,
         "key_findings":         findings,
         "metadata_summary":     metadata,
-        # Legacy back-compat fields
-        "truth_score":          round(confidence * 100, 1),
-        "ai_detection_score":   ai_prob,
+        "analysis_type":        analysis_type,
+        # Legacy back-compat fields (safely handle None values)
+        "truth_score":          round(confidence * 100, 1) if confidence is not None else 0.0,
+        "ai_detection_score":   ai_prob if ai_prob is not None else 0.0,
         "result":               verdict,
     })
 
@@ -288,37 +295,34 @@ async def analyze_video(video_path: str) -> dict:
 
         cap.release()
 
-        print(f"[VIDEO v2] Sampled {len(frames_all)} frames, {len(frames_with_faces)} with faces")
+        print(f"[VIDEO v3] Sampled {len(frames_all)} frames, {len(frames_with_faces)} with faces")
 
         # ── No faces detected ────────────────────────────────────────────────
         if not frames_with_faces:
-            # Still score general frames for AI artifacts
+            # Still score general frames for AI artifacts (forensic indicators only)
             all_paths    = [f[0] for f in frames_all]
             frame_scores = [_score_frame(cv2.imread(p)) for p in all_paths if cv2.imread(p) is not None]
             avg_score    = float(np.mean(frame_scores)) if frame_scores else 0.3
 
-            print(f"[VIDEO v2] No faces - frame forensic score: {avg_score:.2f}")
-
-            if avg_score > 0.65:
-                verdict      = "Suspicious"
-                confidence   = round((avg_score), 2)
-                ai_prob      = round(avg_score * 90, 1)
-                deepfake_prob = 20.0
-            else:
-                verdict      = "Likely Authentic"
-                confidence   = round(1.0 - avg_score * 0.5, 2)
-                ai_prob      = round(avg_score * 30, 1)
-                deepfake_prob = 5.0
+            print(f"[VIDEO v3] No faces - frame forensic score: {avg_score:.2f}")
 
             findings = [
+                "⚠ Inconclusive — Deepfake detection model unavailable. Results show forensic indicators only, not verified deepfake detection.",
                 "• No human faces detected — deepfake face-swap analysis not applicable",
                 f"✓ Video metadata: {width}x{height} @ {fps:.1f} FPS, {duration:.1f}s duration",
                 f"{'✗' if avg_score > 0.65 else '✓'} Frame forensic score: {avg_score:.0%} "
                 f"({'anomalous' if avg_score > 0.65 else 'normal range'})",
             ]
 
-            return _safe_result(verdict, confidence, ai_prob, deepfake_prob,
-                                findings, metadata)
+            return _safe_result(
+                verdict="Inconclusive",
+                confidence=None,
+                ai_prob=None,
+                deepfake_prob=None,
+                findings=findings,
+                metadata=metadata,
+                analysis_type="heuristic"
+            )
 
         # ── Face-based analysis ──────────────────────────────────────────────
         dup_ratio         = _detect_frame_duplication(frames_all)
@@ -330,43 +334,17 @@ async def analyze_video(video_path: str) -> dict:
         avg_score         = float(np.mean(frame_scores)) if frame_scores else 0.3
         max_score         = float(np.max(frame_scores)) if frame_scores else 0.3
 
-        print(f"[VIDEO v2] consistency={consistency_score:.2f}, swapped={face_swapped}, "
+        print(f"[VIDEO v3] consistency={consistency_score:.2f}, swapped={face_swapped}, "
               f"avg_frame_score={avg_score:.2f}, lip={lip_result['status']}, dup_ratio={dup_ratio:.2f}")
 
-        # ── Verdict calibration ──────────────────────────────────────────────
-        is_suspicious = face_swapped or avg_score > 0.55 or dup_ratio > 0.15
-
-        if is_suspicious:
-            if avg_score > 0.70 or face_swapped:
-                verdict       = "Deepfake"
-                confidence    = round(min(0.40 + avg_score * 0.5, 0.92), 2)
-                ai_prob       = round(min(40 + avg_score * 50, 90.0), 1)
-                deepfake_prob = round(min(60 + avg_score * 35, 95.0), 1)
-            else:
-                verdict       = "Suspicious"
-                confidence    = round(0.55 + avg_score * 0.2, 2)
-                ai_prob       = round(30 + avg_score * 30, 1)
-                deepfake_prob = round(35 + avg_score * 25, 1)
-        else:
-            if avg_score < 0.20 and consistency_score > 0.80:
-                verdict       = "Authentic"
-                confidence    = round(min(0.90 + (0.80 - avg_score), 0.98), 2)
-                ai_prob       = round(max(1, avg_score * 20), 1)
-                deepfake_prob = round(max(1, avg_score * 12), 1)
-            else:
-                verdict       = "Likely Authentic"
-                confidence    = round(0.75 + (0.55 - avg_score) * 0.3, 2)
-                ai_prob       = round(max(5, avg_score * 35), 1)
-                deepfake_prob = round(max(3, avg_score * 20), 1)
-
-        confidence    = max(0.0, min(confidence, 0.99))
-        ai_prob       = max(1.0, min(ai_prob, 99.0))
-        deepfake_prob = max(1.0, min(deepfake_prob, 99.0))
-
+        # ── Verdict: Inconclusive for deepfake detection ─────────────────────
+        # Since no pretrained deepfake model is available, we cannot reliably detect
+        # deepfakes. Return honest limitation with forensic indicators preserved.
         findings = [
+            "⚠ Inconclusive — Deepfake detection model unavailable. Results show forensic indicators only, not verified deepfake detection.",
             f"✓ Video metadata: {width}x{height} @ {fps:.1f} FPS, {duration:.1f}s",
             f"{'✗' if face_swapped else '✓'} Face consistency across frames: "
-            f"{consistency_score:.2f} ({'inconsistent — possible face swap' if face_swapped else 'consistent — genuine'})",
+            f"{consistency_score:.2f} ({'inconsistent — possible face swap' if face_swapped else 'consistent'})",
             f"{'✓' if 'active' in lip_result['status'].lower() else '•'} {lip_result['status']}",
             f"{'✗' if avg_score > 0.55 else '✓'} Frame forensic score: {avg_score:.0%} "
             f"({'anomalous' if avg_score > 0.55 else 'normal'})",
@@ -379,15 +357,21 @@ async def analyze_video(video_path: str) -> dict:
             "frames_analyzed": len(face_paths),
         })
 
-        print(f"[VIDEO v2] Verdict={verdict}, confidence={confidence:.2f}, "
-              f"ai={ai_prob}%, deepfake={deepfake_prob}%")
+        print(f"[VIDEO v3] Verdict=Inconclusive (no pretrained model available)")
 
-        return _safe_result(verdict, confidence, ai_prob, deepfake_prob,
-                            findings, metadata)
+        return _safe_result(
+            verdict="Inconclusive",
+            confidence=None,
+            ai_prob=None,
+            deepfake_prob=None,
+            findings=findings,
+            metadata=metadata,
+            analysis_type="heuristic"
+        )
 
     except Exception as e:
         import traceback
-        print(f"[VIDEO v2] EXCEPTION: {e}")
+        print(f"[VIDEO v3] EXCEPTION: {e}")
         traceback.print_exc()
 
         return _safe_result(
@@ -395,6 +379,7 @@ async def analyze_video(video_path: str) -> dict:
             confidence=0.0, ai_prob=0.0, deepfake_prob=0.0,
             findings=[f"✗ Video analysis encountered an error: {str(e)}"],
             metadata={"filename": filename, "error": str(e)},
+            analysis_type="heuristic"
         )
     finally:
         if os.path.exists(frame_dir):

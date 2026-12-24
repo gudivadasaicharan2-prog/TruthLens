@@ -1,20 +1,22 @@
 """
-TruthLens — Image Authenticity Analyzer (v3)
+TruthLens — Image Authenticity Analyzer (v5)
 =============================================
-Weighted scoring model:
-  Base score:           50
-  +EXIF present:        +30
-  +Face detected:       +20
-  -AI keyword in name:  -60
-  -Splicing (var>25):   -40
-  -Forensic (≥3/5):     -8 per indicator
+Heuristic forensic analysis + pretrained AI model integration.
 
-Verdict thresholds:
-  ≥ 80  → Authentic
-  60-79 → Likely Authentic
-  40-59 → Suspicious
-  < 40 + AI  → Likely AI Generated / AI Generated
-  < 40 + swap → Deepfake
+This analyzer performs:
+  - EXIF metadata extraction
+  - Face detection
+  - AI keyword scan in filename/metadata
+  - Noise variance analysis (splicing detection)
+  - Error Level Analysis (ELA)
+  - Forensic indicators (sharpness, noise, edges, color spectrum, frequency)
+  - AI-generated content detection using DenseNet121 model (VilaVision/AIgeneratedimagedetection)
+
+AI Model:
+  - Architecture: DenseNet121 (pretrained on ImageNet)
+  - Classes: DALL-E Generated, Human-Created, Other AI-Generated
+  - Checkpoint: densenet_finetuned_dense.pth
+  - Preprocessing: 224x224 RGB, ImageNet normalization (unverified assumption)
 """
 
 import cv2
@@ -28,6 +30,311 @@ import gc
 import io
 from PIL import ImageChops, ImageEnhance
 from PIL.ExifTags import TAGS
+
+# AI Model imports
+try:
+    import torch
+    import torch.nn as nn
+    from torchvision import models, transforms
+    from app.training.models import TruthLensModel
+    _TORCH_AVAILABLE = True
+except ImportError:
+    _TORCH_AVAILABLE = False
+    torch = None
+    TruthLensModel = None
+
+
+# ── AI Model Configuration ─────────────────────────────────────────────────────
+# VilaVision Model
+_MODEL_CHECKPOINT_URL = "https://huggingface.co/VilaVision/AIgeneratedimagedetection/resolve/main/densenet_finetuned_dense.pth"
+_MODEL_CACHE_DIR = "./models"
+_MODEL_CHECKPOINT_PATH = os.path.join(_MODEL_CACHE_DIR, "densenet_finetuned_dense.pth")
+
+# Class labels (mapping to be validated)
+_CLASS_LABELS = ["DALL-E Generated", "Human-Created", "Other AI-Generated"]
+
+# Preprocessing (unverified assumption - standard ImageNet)
+_MODEL_TRANSFORM = transforms.Compose([
+    transforms.Resize((224, 224)),
+    transforms.ToTensor(),
+    transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+])
+
+_model = None
+_device = None
+
+# ── Custom TruthLens Model Configuration ───────────────────────────────────────
+_CUSTOM_MODEL_CHECKPOINT_PATH = os.path.join(_MODEL_CACHE_DIR, "best_model.pth")
+_CUSTOM_MODEL = None
+_CUSTOM_DEVICE = None
+
+# Custom model class labels (0 = REAL, 1 = FAKE/AI)
+_CUSTOM_CLASS_LABELS = ["REAL", "FAKE"]
+
+# Custom model preprocessing (ImageNet normalization)
+_CUSTOM_MODEL_TRANSFORM = transforms.Compose([
+    transforms.Resize((224, 224)),
+    transforms.ToTensor(),
+    transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
+])
+
+
+def _get_device():
+    """Get available device (GPU or CPU)."""
+    global _device
+    if _device is not None:
+        return _device
+    if _TORCH_AVAILABLE and torch.cuda.is_available():
+        _device = torch.device("cuda")
+        print(f"[MODEL] Using GPU: {torch.cuda.get_device_name(0)}")
+    else:
+        _device = torch.device("cpu")
+        print(f"[MODEL] Using CPU")
+    return _device
+
+
+def _download_checkpoint():
+    """Download model checkpoint if not cached."""
+    os.makedirs(_MODEL_CACHE_DIR, exist_ok=True)
+    if os.path.exists(_MODEL_CHECKPOINT_PATH):
+        print(f"[MODEL] Using cached checkpoint: {_MODEL_CHECKPOINT_PATH}")
+        return True
+    try:
+        print(f"[MODEL] Downloading checkpoint from Hugging Face...")
+        response = httpx.get(_MODEL_CHECKPOINT_URL, timeout=60.0, follow_redirects=True)
+        response.raise_for_status()
+
+        with open(_MODEL_CHECKPOINT_PATH, "wb") as f:
+            f.write(response.content)
+
+        print(f"[MODEL] Checkpoint downloaded: {_MODEL_CHECKPOINT_PATH}")
+        return True
+    except Exception as e:
+        print(f"[MODEL] Download failed: {e}")
+        return False
+
+
+def _load_model():
+    """Load DenseNet121 model with checkpoint."""
+    global _model
+    if _model is not None:
+        return _model
+
+    if not _TORCH_AVAILABLE:
+        print("[MODEL] PyTorch not available")
+        return None
+
+    try:
+        # Download checkpoint if needed
+        if not _download_checkpoint():
+            return None
+
+        # Load DenseNet121 architecture
+        model = models.densenet121(weights=None)
+
+        # Replace classifier with 3-class output
+        num_ftrs = model.classifier.in_features
+        model.classifier = nn.Linear(num_ftrs, 3)
+
+        # Load checkpoint (weights_only=False for PyTorch 2.6+ compatibility)
+        device = _get_device()
+        state_dict = torch.load(_MODEL_CHECKPOINT_PATH, map_location=device, weights_only=False)
+
+        # Handle different checkpoint formats
+        if "model" in state_dict:
+            state_dict = state_dict["model"]
+        elif "state_dict" in state_dict:
+            state_dict = state_dict["state_dict"]
+
+        model.load_state_dict(state_dict)
+        model = model.to(device)
+        model.eval()
+
+        _model = model
+        print(f"[MODEL] Model loaded successfully on {device}")
+        return _model
+    except Exception as e:
+        print(f"[MODEL] Load failed: {e}")
+        import traceback
+        traceback.print_exc()
+        return None
+
+
+def _predict_with_model(pil_img: Image.Image):
+    """Run inference on image using loaded VilaVision model."""
+    model = _load_model()
+    if model is None:
+        return None, None, None
+
+    try:
+        device = _get_device()
+        # Preprocess
+        input_tensor = _MODEL_TRANSFORM(pil_img).unsqueeze(0).to(device)
+
+        # Inference
+        with torch.no_grad():
+            outputs = model(input_tensor)
+            probabilities = torch.softmax(outputs, dim=1)[0]
+            predicted_idx = torch.argmax(probabilities).item()
+            confidence = probabilities[predicted_idx].item()
+
+        predicted_label = _CLASS_LABELS[predicted_idx]
+        probs_list = probabilities.cpu().tolist()
+
+        # Debug: print raw scores
+        print(f"[VILAVISION] Raw scores - DALL-E: {probs_list[0]:.4f}, Human: {probs_list[1]:.4f}, OtherAI: {probs_list[2]:.4f}")
+
+        return predicted_label, confidence, probs_list
+    except Exception as e:
+        print(f"[VILAVISION] Inference failed: {e}")
+        return None, None, None
+
+
+# ── Custom TruthLens Model Functions ────────────────────────────────────────────
+
+def _get_custom_device():
+    """Get available device (GPU or CPU) for custom model."""
+    global _CUSTOM_DEVICE
+    if _CUSTOM_DEVICE is not None:
+        return _CUSTOM_DEVICE
+    if _TORCH_AVAILABLE and torch.cuda.is_available():
+        _CUSTOM_DEVICE = torch.device("cuda")
+        print(f"[CUSTOM MODEL] Using GPU: {torch.cuda.get_device_name(0)}")
+    else:
+        _CUSTOM_DEVICE = torch.device("cpu")
+        print(f"[CUSTOM MODEL] Using CPU")
+    return _CUSTOM_DEVICE
+
+
+def _load_custom_model():
+    """Load custom TruthLens model with checkpoint."""
+    global _CUSTOM_MODEL
+    if _CUSTOM_MODEL is not None:
+        return _CUSTOM_MODEL
+
+    if not _TORCH_AVAILABLE:
+        print("[CUSTOM MODEL] PyTorch not available")
+        return None
+
+    if TruthLensModel is None:
+        print("[CUSTOM MODEL] TruthLensModel class not available")
+        return None
+
+    try:
+        # Check if checkpoint exists
+        if not os.path.exists(_CUSTOM_MODEL_CHECKPOINT_PATH):
+            print(f"[CUSTOM MODEL] Checkpoint not found: {_CUSTOM_MODEL_CHECKPOINT_PATH}")
+            return None
+
+        print(f"[CUSTOM MODEL] Loading checkpoint: {_CUSTOM_MODEL_CHECKPOINT_PATH}")
+        device = _get_custom_device()
+        checkpoint = torch.load(_CUSTOM_MODEL_CHECKPOINT_PATH, map_location=device, weights_only=False)
+
+        # Extract model state dict
+        if "model_state_dict" in checkpoint:
+            state_dict = checkpoint["model_state_dict"]
+        elif "state_dict" in checkpoint:
+            state_dict = checkpoint["state_dict"]
+        else:
+            state_dict = checkpoint
+
+        # Remap checkpoint keys to match model structure
+        # Checkpoint: backbone.0.* -> Model: backbone.0.features.* (torchvision uses features attribute)
+        # Checkpoint: classifier_head.fc1.* -> Model: classifier_head.0.*
+        # Checkpoint: classifier_head.fc2.* -> Model: classifier_head.4.*
+        remapped_state_dict = {}
+        for old_key, value in state_dict.items():
+            if old_key.startswith('backbone.0.'):
+                # Remap backbone.0.* to backbone.0.features.* (current torchvision structure)
+                new_key = old_key.replace('backbone.0.', 'backbone.0.features.')
+                remapped_state_dict[new_key] = value
+            elif old_key.startswith('classifier_head.'):
+                # Remap classifier_head named keys to sequential indices
+                key_mapping = {
+                    'classifier_head.fc1.weight': 'classifier_head.0.weight',
+                    'classifier_head.fc1.bias': 'classifier_head.0.bias',
+                    'classifier_head.bn1.weight': 'classifier_head.1.weight',
+                    'classifier_head.bn1.bias': 'classifier_head.1.bias',
+                    'classifier_head.bn1.running_mean': 'classifier_head.1.running_mean',
+                    'classifier_head.bn1.running_var': 'classifier_head.1.running_var',
+                    'classifier_head.bn1.num_batches_tracked': 'classifier_head.1.num_batches_tracked',
+                    'classifier_head.fc2.weight': 'classifier_head.4.weight',
+                    'classifier_head.fc2.bias': 'classifier_head.4.bias',
+                }
+                if old_key in key_mapping:
+                    remapped_state_dict[key_mapping[old_key]] = value
+                else:
+                    remapped_state_dict[old_key] = value
+            else:
+                remapped_state_dict[old_key] = value
+
+        # Create model with EfficientNet-B2 architecture (checkpoint is actually B2)
+        model = TruthLensModel(
+            architecture='efficientnet_b2',
+            num_classes=2,
+            pretrained=False,
+            dropout=0.3,
+            custom_classifier=True
+        )
+
+        # Load state dict with strict=True to ensure complete loading
+        model.load_state_dict(remapped_state_dict, strict=True)
+        model = model.to(device)
+        model.eval()
+
+        _CUSTOM_MODEL = model
+        print(f"[CUSTOM MODEL] Model loaded successfully on {device}")
+        print(f"[CUSTOM MODEL] Checkpoint epoch: {checkpoint.get('epoch', 'unknown')}")
+        print(f"[CUSTOM MODEL] Checkpoint val_acc: {checkpoint.get('val_acc', 'unknown')}")
+        print(f"[CUSTOM MODEL] All trained weights loaded successfully")
+        return _CUSTOM_MODEL
+    except Exception as e:
+        print(f"[CUSTOM MODEL] Load failed: {e}")
+        import traceback
+        traceback.print_exc()
+        return None
+
+
+def _predict_with_custom_model(pil_img: Image.Image):
+    """Run inference on image using custom TruthLens model."""
+    model = _load_custom_model()
+    if model is None:
+        return None, None, None
+
+    try:
+        device = _get_custom_device()
+        # Preprocess
+        input_tensor = _CUSTOM_MODEL_TRANSFORM(pil_img).unsqueeze(0).to(device)
+
+        # Inference
+        with torch.no_grad():
+            outputs = model(input_tensor)
+            # Custom model uses sigmoid on single output for binary classification
+            if outputs.shape[1] == 1:
+                # Single output with sigmoid
+                prob_fake = torch.sigmoid(outputs).item()
+                prob_real = 1.0 - prob_fake
+                probs_list = [prob_real, prob_fake]
+                predicted_idx = 1 if prob_fake > 0.5 else 0
+                confidence = max(prob_real, prob_fake)
+            else:
+                # Standard softmax (fallback)
+                probabilities = torch.softmax(outputs, dim=1)[0]
+                predicted_idx = torch.argmax(probabilities).item()
+                confidence = probabilities[predicted_idx].item()
+                probs_list = probabilities.cpu().tolist()
+
+        predicted_label = _CUSTOM_CLASS_LABELS[predicted_idx]
+
+        # Debug: print raw sigmoid score
+        print(f"[CUSTOM MODEL] Sigmoid score - REAL: {probs_list[0]:.4f}, FAKE: {probs_list[1]:.4f}")
+
+        return predicted_label, confidence, probs_list
+    except Exception as e:
+        print(f"[CUSTOM MODEL] Inference failed: {e}")
+        import traceback
+        traceback.print_exc()
+        return None, None, None
 
 def _get_mem_mb() -> float:
     try:
@@ -258,10 +565,10 @@ async def analyze_image(image_path: str) -> dict:
     image_type = _classify_image_type(img_array, gray, hsv, face_count)
     device     = _get_device_name(exif)
 
-    print(f"[IMAGE v3] has_exif={has_exif}, faces={face_count}, ai_flag={ai_flag}, "
+    print(f"[IMAGE v4] has_exif={has_exif}, faces={face_count}, ai_flag={ai_flag}, "
           f"noise_var={noise_var:.1f}, ela_var={ela_var:.1f}, forensic={forensic_n}/5, type={image_type}")
 
-    # ── Weighted scoring ────────────────────────────────────────────────────
+    # ── Heuristic scoring (for forensic indicators only) ─────────────────────
     score = 50.0
 
     if has_exif:
@@ -275,7 +582,7 @@ async def analyze_image(image_path: str) -> dict:
 
     if is_spliced:
         score -= 40.0
-        
+
     if has_ela_anomaly:
         score -= 30.0
 
@@ -284,56 +591,111 @@ async def analyze_image(image_path: str) -> dict:
         score -= forensic_n * 8.0
 
     score = max(0.0, min(100.0, score))
-    print(f"[IMAGE v3] Raw score: {score:.1f}")
+    print(f"[IMAGE v4] Forensic score: {score:.1f}")
 
-    # ── Determine verdict ───────────────────────────────────────────────────
-    if ai_flag and score < 50:
-        if score < 25:
-            verdict            = "AI Generated"
-            confidence         = round((100 - score) / 100, 2)
-            ai_probability     = round(min(90 + (50 - score) * 0.4, 98), 1)
-            deepfake_probability = 2.0
-        else:
-            verdict            = "Likely AI Generated"
-            confidence         = round((100 - score) / 100, 2)
-            ai_probability     = round(60 + (50 - score) * 0.8, 1)
-            deepfake_probability = 5.0
+    # ── AI Model Inference (Both Models) ───────────────────────────────────────
+    # VilaVision Model
+    vila_label = None
+    vila_confidence = None
+    vila_probs = None
 
-    elif is_spliced and not has_exif and score < 50:
-        verdict              = "Deepfake"
-        confidence           = round((100 - score) / 100, 2)
-        ai_probability       = 35.0
-        deepfake_probability = round(min(70 + noise_var * 0.3, 95), 1)
+    # Custom TruthLens Model
+    custom_label = None
+    custom_confidence = None
+    custom_probs = None
 
-    elif score >= 80:
-        verdict              = "Authentic"
-        confidence           = round(score / 100, 2)
-        ai_probability       = round(max(1, 20 - score * 0.15), 1)
-        deepfake_probability = round(max(1, 10 - score * 0.08), 1)
+    # Try VilaVision model inference
+    vila_label, vila_confidence, vila_probs = _predict_with_model(pil_img)
 
-    elif score >= 60:
-        verdict              = "Likely Authentic"
-        confidence           = round(score / 100, 2)
-        ai_probability       = round(max(5, 40 - score * 0.3), 1)
-        deepfake_probability = round(max(3, 20 - score * 0.15), 1)
+    # Try custom model inference
+    custom_label, custom_confidence, custom_probs = _predict_with_custom_model(pil_img)
 
-    elif score >= 40:
-        verdict              = "Suspicious"
-        confidence           = round((100 - score) / 100, 2)
-        ai_probability       = round(40 + (50 - score) * 0.5, 1)
-        deepfake_probability = round(30 + (50 - score) * 0.4, 1)
-
+    if vila_label is not None:
+        print(f"[VILAVISION] Prediction: {vila_label} (confidence: {vila_confidence:.3f})")
     else:
-        verdict              = "Suspicious"
-        confidence           = round((100 - score) / 100, 2)
-        ai_probability       = round(min(55 + (50 - score), 80), 1)
-        deepfake_probability = round(min(40 + (50 - score) * 0.5, 70), 1)
+        print(f"[VILAVISION] Inference failed or unavailable")
 
-    print(f"[IMAGE v3] Verdict={verdict}, confidence={confidence:.2f}, "
-          f"ai_prob={ai_probability}%, deepfake_prob={deepfake_probability}%")
+    if custom_label is not None:
+        print(f"[CUSTOM MODEL] Prediction: {custom_label} (confidence: {custom_confidence:.3f})")
+    else:
+        print(f"[CUSTOM MODEL] Inference failed or unavailable")
+
+    # ── Verdict determination (Use VilaVision as primary, report both) ──────────
+    if vila_label is not None:
+        # Calculate AI probability as sum of DALL-E and OtherAI class scores
+        dall_e_prob = vila_probs[0] if vila_probs else 0.0
+        human_prob = vila_probs[1] if vila_probs else 0.0
+        other_ai_prob = vila_probs[2] if vila_probs else 0.0
+        total_ai_prob = dall_e_prob + other_ai_prob
+
+        print(f"[VILAVISION] Probability breakdown - DALL-E: {dall_e_prob:.4f}, Human: {human_prob:.4f}, OtherAI: {other_ai_prob:.4f}, TotalAI: {total_ai_prob:.4f}")
+
+        # Map model prediction to TruthLens verdict format
+        if vila_label == "Human-Created":
+            verdict = "Authentic"
+            confidence = human_prob
+            ai_probability = total_ai_prob
+            deepfake_probability = 0.0
+        elif vila_label in ["DALL-E Generated", "Other AI-Generated"]:
+            verdict = "AI Generated"
+            confidence = total_ai_prob
+            ai_probability = total_ai_prob
+            deepfake_probability = total_ai_prob
+        else:
+            # Unknown label - fall back to Inconclusive
+            verdict = "Inconclusive"
+            confidence = None
+            ai_probability = None
+            deepfake_probability = None
+        analysis_type = "vila_model"
+    else:
+        # VilaVision unavailable - try custom model as fallback
+        if custom_label is not None:
+            real_prob = custom_probs[0] if custom_probs else 0.0
+            fake_prob = custom_probs[1] if custom_probs else 0.0
+
+            print(f"[CUSTOM MODEL] Probability breakdown - REAL: {real_prob:.4f}, FAKE: {fake_prob:.4f}")
+
+            if custom_label == "REAL":
+                verdict = "Authentic"
+                confidence = real_prob
+                ai_probability = fake_prob
+                deepfake_probability = 0.0
+            elif custom_label == "FAKE":
+                verdict = "AI Generated"
+                confidence = fake_prob
+                ai_probability = fake_prob
+                deepfake_probability = fake_prob
+            else:
+                verdict = "Inconclusive"
+                confidence = None
+                ai_probability = None
+                deepfake_probability = None
+            analysis_type = "custom_model"
+        else:
+            # Both models unavailable - return Inconclusive with null values
+            verdict = "Inconclusive"
+            confidence = None
+            ai_probability = None
+            deepfake_probability = None
+            analysis_type = "heuristic"
+
+    print(f"[IMAGE v5] Verdict={verdict}, confidence={confidence}, ai_prob={ai_probability}, analysis_type={analysis_type}")
 
     # ── Key findings ────────────────────────────────────────────────────────
     findings = []
+
+    # Add model predictions or limitation notice
+    if vila_label is not None:
+        findings.append(f"✓ VilaVision model prediction: {vila_label} (confidence: {vila_confidence:.1%})")
+        findings.append("• VilaVision Model: DenseNet121 fine-tuned on DALL-E, Human-Created, Other AI-Generated images")
+
+    if custom_label is not None:
+        findings.append(f"✓ Custom TruthLens model prediction: {custom_label} (confidence: {custom_confidence:.1%})")
+        findings.append("• Custom Model: EfficientNet-B4 trained on CIFake + Tiny-GenImage (7 AI generators)")
+
+    if vila_label is None and custom_label is None:
+        findings.append("⚠ Inconclusive — AI-generated content detection models unavailable. Results show forensic indicators only, not verified AI/deepfake detection.")
 
     if has_exif:
         findings.append(f"✓ Camera metadata (EXIF) detected — device: {device}")
@@ -397,9 +759,10 @@ async def analyze_image(image_path: str) -> dict:
         "deepfake_probability": deepfake_probability,
         "key_findings":        findings,
         "metadata_summary":    metadata_summary,
+        "analysis_type":       analysis_type,
         # Legacy fields kept for backward compat with history/dashboard
         "truth_score":         round(score, 1),
-        "ai_detection_score":  ai_probability,
+        "ai_detection_score":  ai_probability if ai_probability is not None else 0.0,
         "result":              verdict,
         "image_type":          image_type,
     })

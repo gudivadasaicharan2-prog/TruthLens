@@ -27,7 +27,7 @@ def _email_to_uid(email: str) -> Optional[uuid.UUID]:
         return None
 
 
-def _save_analysis(db, file_type: str, verdict: str, confidence: float, user_email: Optional[str]):
+def _save_analysis(db, file_type: str, verdict: str, confidence: float | None, user_email: Optional[str]):
     """Save analysis result to history. Silently skips if DB unavailable."""
     if db is None:
         return
@@ -40,7 +40,7 @@ def _save_analysis(db, file_type: str, verdict: str, confidence: float, user_ema
             user_id=uid,
             file_type=file_type,
             result=verdict,
-            confidence=float(confidence) if confidence else 0.0,
+            confidence=float(confidence) if confidence is not None else 0.0,
         )
         db.add(record)
         db.commit()

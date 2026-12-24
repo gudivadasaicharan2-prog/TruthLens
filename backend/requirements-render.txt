@@ -1,0 +1,21 @@
+fastapi==0.104.1
+uvicorn[standard]==0.24.0
+sqlalchemy==2.0.23
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+python-multipart==0.0.6
+pydantic==2.8.2
+pydantic-settings==2.3.4
+alembic==1.12.1
+python-dotenv==1.0.0
+httpx==0.25.2
+requests==2.31.0
+aiofiles==23.2.1
+torch==2.0.1+cpu
+torchvision==0.15.2+cpu
+Pillow==11.2.1
+opencv-python-headless==4.8.1.78
+numpy<2
+psycopg2-binary
+
+--extra-index-url https://download.pytorch.org/whl/cpu

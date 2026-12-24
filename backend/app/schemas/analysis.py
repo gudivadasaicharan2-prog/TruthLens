@@ -1,21 +1,7 @@
 from pydantic import BaseModel
 from typing import Optional, List, Dict, Any
 from datetime import datetime
-from app.models.analysis import AnalysisResult, MediaType, FactCheckStatus
-
-
-class NewsAnalysisRequest(BaseModel):
-    title: str
-    content: str
-    url: Optional[str] = None
-
-
-class NewsAnalysisResponse(BaseModel):
-    result: AnalysisResult
-    confidence: float
-    reasons: List[str]
-    sources: List[Dict[str, Any]]
-    analysis_id: str
+from app.models.analysis import MediaType
 
 
 class ImageAnalysisResponse(BaseModel):
@@ -44,16 +30,6 @@ class AudioAnalysisResponse(BaseModel):
     confidence: float
     issues: List[str]
     analysis_id: str
-
-
-class FactCheckRequest(BaseModel):
-    claim: str
-
-
-class FactCheckResponse(BaseModel):
-    status: FactCheckStatus
-    sources: List[Dict[str, Any]]
-    similarity_scores: List[float]
 
 
 class DashboardStats(BaseModel):

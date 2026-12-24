@@ -1,6 +1,6 @@
 # TruthLens - AI-Powered Deepfake Detection System
 
-A full-stack web application for detecting fake news, deepfakes, and misinformation across multiple media types using AI.
+A full-stack web application for detecting AI-generated and manipulated media content using advanced computer vision and forensic analysis.
 
 ## Tech Stack
 
@@ -19,6 +19,9 @@ A full-stack web application for detecting fake news, deepfakes, and misinformat
 - PostgreSQL (database)
 - JWT Authentication
 - Pydantic (data validation)
+- PyTorch (AI model inference)
+- OpenCV (computer vision)
+- librosa (audio analysis)
 
 ## Project Structure
 
@@ -27,9 +30,9 @@ truthlens/
 ├── frontend/
 │   ├── src/
 │   │   ├── components/      # Reusable UI components
-│   │   ├── pages/           # Page components
+│   │   ├── pages/           # Page components (Landing, Detect, Dashboard, etc.)
 │   │   ├── services/        # API service layer
-│   │   ├── context/         # React Context (Auth)
+│   │   ├── context/         # React Context (Auth, Theme)
 │   │   ├── App.jsx          # Main app with routing
 │   │   └── main.jsx         # Entry point
 │   ├── package.json
@@ -37,13 +40,18 @@ truthlens/
 │
 ├── backend/
 │   ├── app/
-│   │   ├── api/v1/          # API endpoints
-│   │   ├── models/          # Database models
+│   │   ├── api/v1/          # API endpoints (image, video, audio, auth, dashboard, users)
+│   │   ├── models/          # Database models (User, MediaAnalysis)
 │   │   ├── schemas/         # Pydantic schemas
-│   │   ├── services/        # ML services (mock for now)
+│   │   ├── services/        # ML services (image_deepfake, video_deepfake, audio_deepfake)
+│   │   ├── training/        # Model architectures (TruthLensModel)
 │   │   ├── core/            # Config, security, database
 │   │   └── main.py          # FastAPI app
-│   ├── requirements.txt
+│   ├── models/              # Model checkpoints (densenet_finetuned_dense.pth)
+│   ├── requirements.txt     # GPU dependencies (local development)
+│   ├── requirements-render.txt  # CPU-only dependencies (Render deployment)
+│   ├── Procfile             # Render deployment config
+│   ├── runtime.txt          # Python version specification
 │   └── .env.example
 │
 └── docker-compose.yml
@@ -51,24 +59,59 @@ truthlens/
 
 ## Features
 
-- **News Analysis**: Detect fake news articles with AI
-- **Image Deepfake Detection**: Identify manipulated images
-- **Video Detection**: Spot deepfake videos with frame analysis
-- **Audio Analysis**: Detect AI-generated audio
-- **Fact Checking**: Verify claims against credible sources
-- **User Dashboard**: View statistics and analysis history
-- **User Profiles**: Track personal analysis history
+- **Image Deepfake Detection**: AI-powered detection using VilaVision DenseNet121 model trained on DALL-E, Human-Created, and Other AI-Generated images
+- **Video Analysis**: Heuristic frame-by-frame analysis including face detection, lip-sync analysis, frame duplication detection, and forensic scoring
+- **Audio Analysis**: Spectral analysis using librosa to detect synthetic voice patterns and audio anomalies
+- **User Authentication**: JWT-based user registration and login
+- **User Dashboard**: View analysis statistics, history, and personal detection results
+- **User Profiles**: Track personal analysis history and statistics
+
+## Detection Capabilities
+
+### Image Detection (VilaVision Model)
+- **Model**: DenseNet121 fine-tuned on AI-generated image dataset
+- **Classes**: DALL-E Generated, Human-Created, Other AI-Generated
+- **Features**:
+  - EXIF metadata extraction
+  - Face detection
+  - AI keyword scanning
+  - Noise variance analysis (splicing detection)
+  - Error Level Analysis (ELA)
+  - Forensic indicators (sharpness, noise, edges, color spectrum, frequency)
+- **Verdicts**: Authentic, AI Generated, Inconclusive
+- **Confidence**: Model probability score
+
+### Video Detection (Heuristic Analysis)
+- **Features**:
+  - Frame extraction every 2 seconds
+  - Face detection with OpenCV Haar cascade
+  - Lip-sync movement analysis
+  - Frame duplication detection
+  - Forensic scoring (sharpness, noise, edges)
+- **Verdict**: Inconclusive (heuristic-only, no pretrained model)
+- **Note**: Honest limitation reporting - always returns Inconclusive with forensic indicators
+
+### Audio Detection (Heuristic Analysis)
+- **Features**:
+  - Spectral analysis
+  - Pitch analysis
+  - Zero-crossing rate
+  - MFCC extraction
+  - RMS energy
+  - Spectral flatness
+- **Verdict**: Inconclusive (heuristic-only, no pretrained model)
+- **Note**: Honest limitation reporting - always returns Inconclusive with forensic indicators
 
 ## Setup Instructions
 
 ### Prerequisites
 - Node.js 18+
 - Python 3.11+
-- PostgreSQL 15+
+- PostgreSQL 15+ (or SQLite for local development)
 - npm
 - pip
 
-### Backend Setup
+### Backend Setup (Local Development)
 
 1. Navigate to the backend directory:
 ```bash
@@ -98,7 +141,7 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-6. Update the `.env` file with your database credentials:
+6. Update the `.env` file with your configuration:
 ```
 DATABASE_URL=postgresql://postgres:password@localhost:5432/truthlens
 SECRET_KEY=your-secret-key-here
@@ -110,19 +153,25 @@ ALLOWED_ORIGINS=http://localhost:3000
 7. Create the uploads directory:
 ```bash
 mkdir uploads
+mkdir uploads/images
+mkdir uploads/videos
+mkdir uploads/audio
+mkdir uploads/frames
 ```
 
-8. Run database migrations (optional - for production):
-```bash
-alembic upgrade head
-```
-
-9. Start the backend server:
+8. Start the backend server:
 ```bash
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 The backend API will be available at `http://localhost:8000`
+
+### Backend Setup (Render Deployment)
+
+1. Use `requirements-render.txt` for CPU-only PyTorch dependencies
+2. Configure environment variables in Render dashboard
+3. The `Procfile` specifies the startup command with single worker for memory constraints
+4. Python version: 3.11.11 (specified in `runtime.txt`)
 
 ### Frontend Setup
 
@@ -136,14 +185,24 @@ cd truthlens/frontend
 npm install
 ```
 
-3. Start the development server:
+3. Create `.env` file:
+```bash
+cp .env.example .env
+```
+
+4. Update `.env` with API URL:
+```
+VITE_API_URL=http://localhost:8000
+```
+
+5. Start the development server:
 ```bash
 npm run dev
 ```
 
 The frontend will be available at `http://localhost:3000`
 
-### Using Docker Compose (Recommended)
+### Using Docker Compose (Recommended for Local Development)
 
 1. Ensure Docker and Docker Compose are installed
 
@@ -165,12 +224,10 @@ This will start:
 - `POST /api/v1/auth/login` - Login user
 - `GET /api/v1/auth/me` - Get current user
 
-### Analysis
-- `POST /api/v1/news/analyze` - Analyze news article
-- `POST /api/v1/image/analyze` - Analyze image for deepfakes
-- `POST /api/v1/video/analyze` - Analyze video for deepfakes
-- `POST /api/v1/audio/analyze` - Analyze audio for AI generation
-- `POST /api/v1/factcheck/` - Fact check a claim
+### Media Analysis
+- `POST /api/v1/image/analyze` - Analyze image for AI generation (VilaVision model)
+- `POST /api/v1/video/analyze` - Analyze video for manipulation (heuristic)
+- `POST /api/v1/audio/analyze` - Analyze audio for synthetic patterns (heuristic)
 
 ### Dashboard
 - `GET /api/v1/dashboard/stats` - Get dashboard statistics
@@ -179,6 +236,11 @@ This will start:
 
 ### User
 - `GET /api/v1/users/history` - Get user analysis history
+- `GET /api/v1/users/profile` - Get user profile
+- `GET /api/v1/users/stats` - Get user statistics
+
+### Health
+- `GET /health` - Health check endpoint
 
 ## Design System
 
@@ -200,18 +262,31 @@ This will start:
 - Hex grid background pattern
 - Framer Motion animations
 - Responsive design (mobile + desktop)
+- Dark/light theme toggle
 
 ## ML Services
 
-Currently, the application uses mock ML services that return realistic fake data. The structure is ready for integration with real ML models:
+### Image Detection (`app/services/image_deepfake.py`)
+- **Primary Model**: VilaVision DenseNet121 (28.4 MB checkpoint)
+- **Checkpoint**: `models/densenet_finetuned_dense.pth`
+- **Architecture**: DenseNet121 with 3-class output
+- **Preprocessing**: 224x224 RGB, ImageNet normalization
+- **Fallback**: Custom TruthLens EfficientNet-B2 model (if available)
 
-- `app/services/fake_news.py` - News analysis service
-- `app/services/image_deepfake.py` - Image deepfake detection
-- `app/services/video_deepfake.py` - Video deepfake detection
-- `app/services/audio_deepfake.py` - Audio deepfake detection
-- `app/services/fact_checker.py` - Fact checking service
+### Video Detection (`app/services/video_deepfake.py`)
+- **Approach**: Heuristic analysis (no pretrained model)
+- **Techniques**: Frame extraction, face detection, lip-sync analysis, forensic scoring
+- **Limitation**: Always returns "Inconclusive" with forensic indicators
 
-To integrate real ML models, replace the mock functions with actual model inference calls.
+### Audio Detection (`app/services/audio_deepfake.py`)
+- **Approach**: Heuristic analysis (no pretrained model)
+- **Techniques**: Spectral analysis, pitch, MFCC, RMS, spectral flatness
+- **Limitation**: Always returns "Inconclusive" with forensic indicators
+
+### Model Training (`app/training/models.py`)
+- **Architectures**: EfficientNet-B4, EfficientNet-B2, ConvNeXt-Tiny, ResNet50
+- **Purpose**: Custom model training for future enhancements
+- **Checkpoint Support**: Custom classifier head for loading trained models
 
 ## Database Schema
 
@@ -224,18 +299,6 @@ To integrate real ML models, replace the mock functions with actual model infere
 - is_admin (Boolean)
 - created_at (Timestamp)
 
-### News Analyses Table
-- analysis_id (UUID, PK)
-- user_id (UUID, FK)
-- news_title (Text)
-- news_content (Text)
-- news_url (String)
-- result (Enum: Real/Fake/Suspicious)
-- confidence (Float)
-- reasons (JSONB)
-- sources (JSONB)
-- created_at (Timestamp)
-
 ### Media Analyses Table
 - media_id (UUID, PK)
 - user_id (UUID, FK)
@@ -243,41 +306,47 @@ To integrate real ML models, replace the mock functions with actual model infere
 - file_path (String)
 - result (String)
 - confidence (Float)
-- metadata (JSONB)
-- created_at (Timestamp)
-
-### Fact Checks Table
-- check_id (UUID, PK)
-- user_id (UUID, FK)
-- claim (Text)
-- status (Enum: True/False/Partially False/Unverified)
-- sources (JSONB)
+- analysis_metadata (JSONB)
 - created_at (Timestamp)
 
 ## Development
 
-### Running Tests
+### Running Backend Import Tests
 ```bash
-# Backend
 cd backend
-pytest
-
-# Frontend
-cd frontend
-npm test
+python test_imports.py
 ```
 
-### Building for Production
+### Running Image Detection Tests
 ```bash
-# Frontend
+cd backend
+python test_image_detection.py
+```
+
+### Building Frontend for Production
+```bash
 cd frontend
 npm run build
+```
 
-# Backend
+### Building Backend for Production
+```bash
 cd backend
 # Use gunicorn or similar WSGI server
 gunicorn app.main:app -w 4 -k uvicorn.workers.UvicornWorker
 ```
+
+## Deployment
+
+### Render (Backend)
+- Use `requirements-render.txt` for CPU-only dependencies
+- Configure `DATABASE_URL`, `SECRET_KEY`, `ALLOWED_ORIGINS` environment variables
+- Single worker configuration in Procfile for memory constraints
+- Python 3.11.11
+
+### Vercel (Frontend)
+- Set `VITE_API_URL` environment variable to deployed backend URL
+- Automatic deployment from Git push
 
 ## License
 

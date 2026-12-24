@@ -3,7 +3,19 @@ import numpy as np
 from app.core.serializer import to_python, safe_float
 
 def analyze_audio_heuristic(audio_path: str) -> dict:
-    """Forensic and heuristic audio deepfake analyzer"""
+    """
+    Heuristic forensic audio analyzer (no pretrained AI model).
+
+    This analyzer performs basic forensic checks using librosa:
+    - Spectral analysis (centroids, flatness)
+    - Pitch variance detection
+    - Zero-crossing rate analysis
+    - MFCC and RMS features
+
+    LIMITATION: This is NOT a trained AI model for detecting audio deepfakes.
+    Heuristic analysis cannot reliably verify whether audio is genuine or AI-generated.
+    Results are forensic indicators only, not calibrated probabilities.
+    """
     filename = os.path.basename(audio_path)
     
     try:
@@ -63,73 +75,90 @@ def analyze_audio_heuristic(audio_path: str) -> dict:
         fake_score = min(fake_score, 0.95)
 
         is_synthetic = fake_score > 0.45
-        if is_synthetic:
-            verdict = "Likely AI Generated" if fake_score > 0.65 else "Suspicious"
-            confidence = 0.35 if verdict == "Likely AI Generated" else 0.45
-            truth_score = 35.0 if verdict == "Likely AI Generated" else 45.0
-            ai_score = fake_score * 100
-            evidence_score = 30.0
-            explanation = "Detected pitch consistency and frequency spectrum anomalies typical of voice synthesizers."
-        else:
-            verdict = "Authentic" if fake_score < 0.20 else "Likely Authentic"
-            confidence = 0.96 if verdict == "Authentic" else 0.82
-            truth_score = 96.0 if verdict == "Authentic" else 82.0
-            ai_score = fake_score * 100
-            evidence_score = 90.0
-            explanation = "Organic pitch variation and dynamic range matching human speech."
 
-        result = {}
-        result["verdict"] = verdict
-        result["confidence"] = confidence
-        result["truth_score"] = truth_score
-        result["ai_detection_score"] = ai_score
-        result["evidence_score"] = evidence_score
-        
-        # Simplified findings
-        result["key_findings"] = [
-            f"✓ Organic pitch variation standard deviation: {pitch_std:.2f} Hz",
-            f"✓ Spectrogram shows healthy high-frequency distribution ({hf_ratio*100:.3f}% energy)",
-            f"✓ Zero crossing rate consistent with human speech patterns ({zcr_mean:.3f})",
-            f"✓ Spectral flatness normal ({flatness_mean:.4f})"
-        ] if not is_synthetic else [
-            f"✗ Pitch variance is extremely low ({pitch_std:.2f} Hz) - indicating robotic voice cloning",
-            f"✗ Spectrogram displays brickwall high-frequency truncation ({hf_ratio*100:.3f}% energy)",
-            f"✗ Energy level variance matches artificial text-to-speech generators",
-            f"✗ Abnormal spectral flatness ({flatness_mean:.4f}) suggesting GAN artifacts"
+        # ── Verdict: Inconclusive for deepfake detection ─────────────────────
+        # Since no pretrained deepfake model is available, we cannot reliably detect
+        # audio deepfakes. Return honest limitation with forensic indicators preserved.
+        metadata = {
+            "duration": f"{duration:.2f}s",
+            "sample_rate": f"{sr} Hz",
+            "pitch_std": f"{pitch_std:.2f} Hz",
+            "spectral_centroid_std": f"{centroid_std:.2f}",
+            "zero_crossing_rate": f"{zcr_mean:.3f}",
+            "spectral_flatness": f"{flatness_mean:.4f}",
+            "high_frequency_ratio": f"{hf_ratio*100:.3f}%",
+        }
+
+        findings = [
+            "⚠ Inconclusive — Audio deepfake detection model unavailable. Results show forensic indicators only, not verified deepfake detection.",
+            f"✓ Audio metadata: {duration:.2f}s duration, {sr} Hz sample rate",
+            f"{'✗' if pitch_std < 18.0 else '✓'} Pitch variation: {pitch_std:.2f} Hz "
+            f"({'abnormally stable - possible voice cloning' if pitch_std < 18.0 else 'normal range'})",
+            f"{'✗' if centroid_std < 220 else '✓'} Spectral centroid variance: {centroid_std:.2f} "
+            f"({'low - synthetic' if centroid_std < 220 else 'normal'})",
+            f"{'✗' if flatness_mean > 0.15 else '✓'} Spectral flatness: {flatness_mean:.4f} "
+            f"({'high - GAN artifacts' if flatness_mean > 0.15 else 'normal'})",
+            f"{'✗' if hf_ratio < 0.0001 else '✓'} High-frequency energy: {hf_ratio*100:.3f}% "
+            f"({'truncated - TTS artifact' if hf_ratio < 0.0001 else 'normal'})",
         ]
 
-        result["reasoning"] = (
-            f"=== VERIFICATION ANALYSIS REPORT ===\n\n"
-            f"1. WHAT WAS ANALYZED:\n"
-            f"   - File: {filename}\n"
-            f"   - Duration: {duration:.2f}s\n"
-            f"   - Sample Rate: {sr} Hz\n\n"
-            f"2. KEY FINDINGS:\n"
-            + "\n".join(f"   - {f}" for f in result["key_findings"]) +
-            f"\n\n3. VERDICT WHY:\n"
-            f"   - {explanation}\n\n"
-            f"=== FINAL VERDICT ===\n"
-            f"Verdict: {verdict}\n"
-            f"Confidence: {confidence*100:.1f}%\n"
-        )
+        result = {
+            "verdict": "Inconclusive",
+            "confidence": None,
+            "ai_probability": None,
+            "deepfake_probability": None,
+            "key_findings": findings,
+            "metadata_summary": metadata,
+            "analysis_type": "heuristic",
+            # Legacy back-compat fields
+            "truth_score": 0.0,
+            "ai_detection_score": 0.0,
+            "result": "Inconclusive",
+        }
+
         return to_python(result)
 
     except ImportError:
-        result = {}
-        result["verdict"] = "Likely Authentic"
-        result["confidence"] = 0.75
-        result["truth_score"] = 75.0
-        result["ai_detection_score"] = 50.0
-        result["evidence_score"] = 75.0
-        result["key_findings"] = ["⚠️ Advanced audio checks skipped (librosa library missing)"]
-        result["reasoning"] = "=== VERIFICATION ANALYSIS REPORT ===\n\nInstall librosa for full vocal analysis."
+        # Librosa not available - return honest limitation
+        metadata = {
+            "filename": filename,
+            "librosa_available": False,
+        }
+        result = {
+            "verdict": "Inconclusive",
+            "confidence": None,
+            "ai_probability": None,
+            "deepfake_probability": None,
+            "key_findings": [
+                "⚠ Inconclusive — Audio deepfake detection model unavailable. Librosa library is missing, so advanced audio forensic checks cannot be performed.",
+                "• Install librosa to enable spectral analysis, pitch variance detection, and other forensic indicators.",
+            ],
+            "metadata_summary": metadata,
+            "analysis_type": "heuristic",
+            # Legacy back-compat fields
+            "truth_score": 0.0,
+            "ai_detection_score": 0.0,
+            "result": "Inconclusive",
+        }
         return to_python(result)
     except Exception as e:
         print(f"Audio analysis error: {e}")
+        metadata = {
+            "filename": filename,
+            "error": str(e),
+        }
         return to_python({
-            "verdict": "Unknown",
+            "verdict": "Analysis Failed",
             "confidence": 0.0,
-            "reasoning": f"Analysis error: {str(e)}"
+            "ai_probability": 0.0,
+            "deepfake_probability": 0.0,
+            "key_findings": [f"✗ Audio analysis encountered an error: {str(e)}"],
+            "metadata_summary": metadata,
+            "analysis_type": "heuristic",
+            # Legacy back-compat fields
+            "truth_score": 0.0,
+            "ai_detection_score": 0.0,
+            "result": "Analysis Failed",
         })
 
 def analyze_audio(audio_path: str) -> dict:

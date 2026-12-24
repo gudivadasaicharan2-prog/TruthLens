@@ -31,7 +31,7 @@ def _email_to_uid(email: str):
         return None
 
 
-def _save_analysis(db, file_type: str, verdict: str, confidence: float, user_email):
+def _save_analysis(db, file_type: str, verdict: str, confidence: float | None, user_email):
     if db is None or not user_email:
         return
     try:
@@ -43,7 +43,7 @@ def _save_analysis(db, file_type: str, verdict: str, confidence: float, user_ema
             user_id=uid,
             file_type=file_type,
             result=verdict,
-            confidence=float(confidence) if confidence else 0.0,
+            confidence=float(confidence) if confidence is not None else 0.0,
         )
         db.add(record)
         db.commit()
@@ -122,7 +122,7 @@ async def analyze_video_endpoint(
         verdict    = result.get("verdict", "Unknown")
         confidence = result.get("confidence", 0.0)
         print(f"[VIDEO API] Result -> verdict={verdict!r}, "
-              f"confidence={confidence:.2f}, "
+              f"confidence={f'{confidence:.2f}' if confidence is not None else 'N/A'}, "
               f"ai_prob={result.get('ai_probability', '?')}%, "
               f"deepfake_prob={result.get('deepfake_probability', '?')}%")
 

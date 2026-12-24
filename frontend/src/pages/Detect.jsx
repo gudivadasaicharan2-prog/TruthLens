@@ -65,18 +65,29 @@ const ResultCard = ({ result, onReset }) => {
   if (!result) return null;
 
   const verdict = result.verdict || result.result || 'Unknown';
-  const confidence = fmt(result.confidence ?? result.authenticity_score);
+  const confidence = result.confidence !== null && result.confidence !== undefined
+    ? fmt(result.confidence ?? result.authenticity_score)
+    : null;
   const keyFindings = result.key_findings || [];
 
   const metaSummary = result.metadata_summary || null;
+  const analysisType = result.analysis_type || 'unknown';
+
   const cfg = VERDICT_CONFIG[verdict] || {
     color: 'text-cyan-400', border: 'border-cyan-500/40',
     bg: 'bg-cyan-500/8', icon: '🔍', ring: 'ring-cyan-500/20'
   };
 
-  const aiProb = Math.round(parseFloat(result.ai_probability ?? result.ai_detection_score ?? 0));
-  const deepfakeProb = Math.round(parseFloat(result.deepfake_probability ?? 0));
-  const confNum = parseInt(confidence, 10);
+  const aiProb = result.ai_probability !== null && result.ai_probability !== undefined
+    ? Math.round(parseFloat(result.ai_probability ?? result.ai_detection_score ?? 0))
+    : null;
+  const deepfakeProb = result.deepfake_probability !== null && result.deepfake_probability !== undefined
+    ? Math.round(parseFloat(result.deepfake_probability ?? 0))
+    : null;
+  const confNum = confidence !== null ? parseInt(confidence, 10) : null;
+
+  const isPredictionsUnavailable = analysisType === 'heuristic' && verdict.includes('Inconclusive') ||
+                                   confidence === null || aiProb === null || deepfakeProb === null;
 
   return (
     <motion.div
@@ -97,41 +108,45 @@ const ResultCard = ({ result, onReset }) => {
           </div>
           <div className="text-right">
             <p className="text-gray-400 text-xs uppercase tracking-widest mb-1">Confidence</p>
-            <p className="text-3xl font-bold text-white font-['Space_Grotesk']">{confidence}%</p>
+            <p className={`text-3xl font-bold font-['Space_Grotesk'] ${isPredictionsUnavailable ? 'text-gray-500' : 'text-white'}`}>
+              {isPredictionsUnavailable ? 'N/A' : `${confidence}%`}
+            </p>
           </div>
         </div>
 
         {/* Confidence bar */}
-        <div className="h-2 bg-black/30 rounded-full overflow-hidden mb-5">
-          <motion.div
-            initial={{ width: 0 }}
-            animate={{ width: `${confidence}%` }}
-            transition={{ duration: 1, ease: 'easeOut' }}
-            className={`h-full rounded-full bg-gradient-to-r ${confNum >= 80 ? 'from-green-500 to-emerald-400' :
-                confNum >= 50 ? 'from-amber-500 to-yellow-400' :
-                  'from-red-500 to-orange-400'
-              }`}
-          />
-        </div>
+        {!isPredictionsUnavailable && (
+          <div className="h-2 bg-black/30 rounded-full overflow-hidden mb-5">
+            <motion.div
+              initial={{ width: 0 }}
+              animate={{ width: `${confidence}%` }}
+              transition={{ duration: 1, ease: 'easeOut' }}
+              className={`h-full rounded-full bg-gradient-to-r ${confNum >= 80 ? 'from-green-500 to-emerald-400' :
+                  confNum >= 50 ? 'from-amber-500 to-yellow-400' :
+                    'from-red-500 to-orange-400'
+                }`}
+            />
+          </div>
+        )}
 
         {/* Metric grid */}
         <div className="grid grid-cols-3 gap-3">
           <div className="bg-black/20 rounded-xl p-3 text-center">
             <p className="text-gray-500 text-[10px] uppercase tracking-wider mb-1">Authenticity</p>
-            <p className={`font-bold text-lg ${confNum >= 70 ? 'text-green-400' : confNum >= 50 ? 'text-amber-400' : 'text-red-400'}`}>
-              {confidence}%
+            <p className={`font-bold text-lg ${isPredictionsUnavailable ? 'text-gray-500' : confNum >= 70 ? 'text-green-400' : confNum >= 50 ? 'text-amber-400' : 'text-red-400'}`}>
+              {isPredictionsUnavailable ? 'N/A' : `${confidence}%`}
             </p>
           </div>
           <div className="bg-black/20 rounded-xl p-3 text-center">
             <p className="text-gray-500 text-[10px] uppercase tracking-wider mb-1">AI Generated</p>
-            <p className={`font-bold text-lg ${aiProb > 60 ? 'text-orange-400' : aiProb > 30 ? 'text-amber-400' : 'text-green-400'}`}>
-              {aiProb}%
+            <p className={`font-bold text-lg ${isPredictionsUnavailable ? 'text-gray-500' : aiProb > 60 ? 'text-orange-400' : aiProb > 30 ? 'text-amber-400' : 'text-green-400'}`}>
+              {isPredictionsUnavailable ? 'N/A' : `${aiProb}%`}
             </p>
           </div>
           <div className="bg-black/20 rounded-xl p-3 text-center">
             <p className="text-gray-500 text-[10px] uppercase tracking-wider mb-1">Deepfake</p>
-            <p className={`font-bold text-lg ${deepfakeProb > 60 ? 'text-red-400' : deepfakeProb > 30 ? 'text-amber-400' : 'text-green-400'}`}>
-              {deepfakeProb}%
+            <p className={`font-bold text-lg ${isPredictionsUnavailable ? 'text-gray-500' : deepfakeProb > 60 ? 'text-red-400' : deepfakeProb > 30 ? 'text-amber-400' : 'text-green-400'}`}>
+              {isPredictionsUnavailable ? 'N/A' : `${deepfakeProb}%`}
             </p>
           </div>
         </div>

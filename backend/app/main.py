@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 import os
 import sys
+from app.core.config import settings
 
 # Force UTF-8 on Windows consoles (prevents charmap/cp1252 UnicodeEncodeError
 # when print() outputs non-ASCII characters during request handling)
@@ -17,19 +18,10 @@ app = FastAPI(
     description="AI Content Authenticity & Deepfake Detection Platform"
 )
 
-# CORS
+# CORS - configured via ALLOWED_ORIGINS environment variable
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://localhost:3002",
-        "http://localhost:5173",
-        "http://127.0.0.1:3002",
-        "http://127.0.0.1:5173",
-        "https://truthlens-nu-ten.vercel.app",
-        "https://truthlens-h0wgmn0p2-gudivadasaicharan2-progs-projects.vercel.app",
-        "https://truthlens-ddhonaa5a-gudivadasaicharan2-progs-projects.vercel.app"
-    ],
+    allow_origins=settings.cors_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
